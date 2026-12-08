@@ -42,6 +42,42 @@ class Test_Legacy_Adoption extends \WP_UnitTestCase {
 		} finally { $transport->uninstall(); }
 	}
 	/** @dataProvider order_stores */
+	public function test_an_adoption_pro_throws_on_is_logged_final_and_the_upgrade_finishes( bool $hpos ): void {
+		update_option( 'woocommerce_custom_orders_table_enabled', $hpos ? 'yes' : 'no' );
+		$transport = new Transport(); $transport->install();
+		$orders = array();
+		foreach ( array( 'ORDbroken', 'ORDfine' ) as $ref ) {
+			$order = wc_create_order(); $order->set_total( '24.00' ); $order->set_currency( 'EUR' );
+			$order->update_meta_data( Legacy_Adoption::META_CURRENT_MP_ORDER_ID, $ref );
+			$order->update_meta_data( Legacy_Adoption::META_CURRENT_STATUS, 'created' ); $order->save(); $orders[] = $order;
+		}
+		// A stored ledger Free cannot decode: its locked write throws Ledger_Persistence_Exception out of
+		// wcpos_pro_adopt_legacy_attempt(). Written past the order object, as storage damage would be.
+		global $wpdb;
+		$schema = \WCPOS\WooCommercePOS\Services\Order_Meta_Store::schema();
+		$wpdb->insert( $schema['meta'], array( $schema['owner'] => $orders[0]->get_id(), 'meta_key' => Ledger::META_KEY, 'meta_value' => '{"schema":"damaged"}' ) );
+		$old_logger = wc_get_logger();
+		$logger = $this->getMockBuilder( \WC_Logger::class )->setConstructorArgs( array( array(), 'debug' ) )->onlyMethods( array( 'error' ) )->getMock();
+		$logger->expects( $this->once() )->method( 'error' )->with(
+			$this->callback( static function ( $message ) use ( $orders ) { return false !== strpos( $message, 'order ' . $orders[0]->get_id() . ':' ) && false !== strpos( $message, 'mptfwc_adoption_failed' ); } ),
+			$this->equalTo( array( 'source' => 'mercadopago-terminal' ) )
+		);
+		$logging = static function () use ( &$logger ) { return $logger; };
+		add_filter( 'woocommerce_logging_class', $logging );
+		try {
+			update_option( 'mptfwc_version', '0.1.0' ); delete_option( 'mptfwc_adoption_offset' );
+			Legacy_Adoption::upgrade();
+			// Final for that order, as any other refusal: the offset moves past it and the short page completes.
+			$this->assertFalse( get_option( 'mptfwc_adoption_offset' ) );
+			$this->assertSame( '1.0.0', get_option( 'mptfwc_version' ) );
+			$this->assertCount( 1, Ledger::instance()->read( wc_get_order( $orders[1]->get_id() ) ) );
+			$this->assertSame( array(), $transport->transcript() );
+		} finally {
+			$logger = $old_logger; wc_get_logger(); remove_filter( 'woocommerce_logging_class', $logging );
+			$transport->uninstall();
+		}
+	}
+	/** @dataProvider order_stores */
 	public function test_thirty_legacy_orders_hold_page_on_busy_lock_then_all_adopt( bool $hpos ): void {
 		update_option( 'woocommerce_custom_orders_table_enabled', $hpos ? 'yes' : 'no' );
 		$transport = new Transport(); $transport->install();
