@@ -3,6 +3,7 @@ namespace WCPOS\WooCommercePOS\MercadoPagoTerminal\Tests\Includes;
 use WCPOS\WooCommercePOS\MercadoPagoTerminal\Legacy_Adoption;
 use WCPOS\WooCommercePOS\MercadoPagoTerminal\Settings;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
 use WCPOS\WooCommercePOS\MercadoPagoTerminal\Tests\Conformance\Mercado_Pago_Conformance_Fixture as Transport;
 require_once __DIR__ . '/Conformance/Mercado_Pago_Conformance_Fixture.php';
 class Test_Legacy_Adoption extends \WP_UnitTestCase {
@@ -38,6 +39,70 @@ class Test_Legacy_Adoption extends \WP_UnitTestCase {
 			// Even a repeated upgrade after a version-option loss must not duplicate the charge.
 			delete_option( 'mptfwc_version' ); Legacy_Adoption::upgrade();
 			foreach ( $orders as $index => $order ) { $this->assertSame( $first[ $index ], Ledger::instance()->read( wc_get_order( $order->get_id() ) ) ); }
+			$this->assertSame( array(), $transport->transcript() );
+		} finally { $transport->uninstall(); }
+	}
+	private static function legacy_order( string $ref ): \WC_Order {
+		$order = wc_create_order(); $order->set_total( '24.00' ); $order->set_currency( 'EUR' );
+		$order->update_meta_data( Legacy_Adoption::META_CURRENT_MP_ORDER_ID, $ref );
+		$order->update_meta_data( Legacy_Adoption::META_CURRENT_STATUS, 'created' ); $order->save();
+		return $order;
+	}
+	/** @dataProvider order_stores */
+	public function test_an_order_paid_in_storage_behind_a_cached_unpaid_copy_is_not_adopted( bool $hpos ): void {
+		global $wpdb;
+		update_option( 'woocommerce_custom_orders_table_enabled', $hpos ? 'yes' : 'no' );
+		$transport = new Transport(); $transport->install();
+		try {
+			$id = self::legacy_order( 'ORDpaidelsewhere' )->get_id();
+			// This request caches the order unpaid; then another request's paid status lands in storage.
+			$this->assertFalse( wc_get_order( $id )->is_paid() );
+			$s = Order_Meta_Store::schema();
+			$wpdb->query( $wpdb->prepare( "UPDATE {$s['orders']} SET {$s['status']} = 'wc-processing' WHERE {$s['id']} = %d", $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Order_Meta_Store table and column names.
+			$this->assertFalse( wc_get_order( $id )->is_paid(), 'Precondition: a plain wc_get_order() still reads the cached unpaid copy.' );
+			update_option( 'mptfwc_version', '0.1.0' ); delete_option( 'mptfwc_adoption_offset' );
+			Legacy_Adoption::upgrade();
+			$this->assertSame( '1.0.0', get_option( 'mptfwc_version' ) );
+			$this->assertCount( 0, Ledger::instance()->read( Ledger::instance()->fresh( $id ) ), 'A paid order gets no pending row.' );
+			$this->assertSame( array(), $transport->transcript() );
+		} finally { $transport->uninstall(); }
+	}
+	/** @dataProvider order_stores */
+	public function test_an_attempt_another_request_adopted_behind_this_requests_caches_is_not_adopted_twice( bool $hpos ): void {
+		global $wpdb;
+		update_option( 'woocommerce_custom_orders_table_enabled', $hpos ? 'yes' : 'no' );
+		$transport = new Transport(); $transport->install();
+		try {
+			$id = self::legacy_order( 'ORDadoptedelsewhere' )->get_id();
+			$s = Order_Meta_Store::schema();
+			$meta_rows = function () use ( $wpdb, $s, $id ): array {
+				return $wpdb->get_results( $wpdb->prepare( "SELECT {$s['meta_id']} AS id, meta_key, meta_value FROM {$s['meta']} WHERE {$s['owner']} = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Order_Meta_Store table and column names.
+			};
+			$option_rows = function () use ( $wpdb ): array {
+				return $wpdb->get_results( "SELECT option_name, option_value, autoload FROM {$wpdb->options} WHERE option_name LIKE '\\_wcpos\\_pro\\_adopted\\_action\\_%'", ARRAY_A );
+			};
+			// The other request's adoption, captured from storage and taken back out of it.
+			$meta_before = array_column( $meta_rows(), 'id' ); $options_before = array_column( $option_rows(), 'option_name' );
+			update_option( 'mptfwc_version', '0.1.0' ); delete_option( 'mptfwc_adoption_offset' );
+			Legacy_Adoption::upgrade();
+			$this->assertCount( 1, Ledger::instance()->read( Ledger::instance()->fresh( $id ) ) );
+			$landed_meta = array_values( array_filter( $meta_rows(), static function ( $row ) use ( $meta_before ) { return ! in_array( $row['id'], $meta_before, true ); } ) );
+			$landed_options = array_values( array_filter( $option_rows(), static function ( $row ) use ( $options_before ) { return ! in_array( $row['option_name'], $options_before, true ); } ) );
+			$this->assertNotEmpty( $landed_meta ); $this->assertCount( 1, $landed_options );
+			foreach ( $landed_meta as $row ) { $wpdb->delete( $s['meta'], array( $s['meta_id'] => $row['id'] ) ); }
+			$wpdb->delete( $wpdb->options, array( 'option_name' => $landed_options[0]['option_name'] ) );
+			Order_Meta_Store::forget( $id ); wp_cache_delete( $landed_options[0]['option_name'], 'options' ); wp_cache_delete( 'notoptions', 'options' );
+			// This request reads the order and the adoption lookup before the other request's adoption lands.
+			$this->assertCount( 0, Ledger::instance()->read( wc_get_order( $id ) ) );
+			$this->assertNull( wcpos_pro_payment_id_for_action( 'mercadopago', 'ORDadoptedelsewhere' ) );
+			foreach ( $landed_meta as $row ) { $wpdb->insert( $s['meta'], array( $s['owner'] => $id, 'meta_key' => $row['meta_key'], 'meta_value' => $row['meta_value'] ) ); }
+			$wpdb->insert( $wpdb->options, $landed_options[0] );
+			$this->assertCount( 0, Ledger::instance()->read( wc_get_order( $id ) ), 'Precondition: a plain wc_get_order() still reads the cached copy without the row.' );
+			$this->assertNull( wcpos_pro_payment_id_for_action( 'mercadopago', 'ORDadoptedelsewhere' ), 'Precondition: the lookup is still the cached miss.' );
+			update_option( 'mptfwc_version', '0.1.0' ); delete_option( 'mptfwc_adoption_offset' );
+			Legacy_Adoption::upgrade();
+			$this->assertSame( '1.0.0', get_option( 'mptfwc_version' ) );
+			$this->assertCount( 1, Ledger::instance()->read( Ledger::instance()->fresh( $id ) ), 'The other request\'s row is the only one.' );
 			$this->assertSame( array(), $transport->transcript() );
 		} finally { $transport->uninstall(); }
 	}

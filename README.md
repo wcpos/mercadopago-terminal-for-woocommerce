@@ -1,12 +1,12 @@
 # Mercado Pago Terminal for WooCommerce 1.0.0
 
-Mercado Pago Point payments on **WooCommerce POS Pro 2.0 or newer**. Requires WooCommerce, WordPress 6.0+, and PHP 7.4+. Pro includes Free; do not install the standalone Free plugin as a dependency.
+Mercado Pago Point payments on **WooCommerce POS Pro 2.0.9 or newer**. Requires WooCommerce, WordPress 6.0+, and PHP 7.4+. Pro includes Free; do not install the standalone Free plugin as a dependency.
 
 This is the `next` / 2.0 integration. The `main` / 0.x line is separate. This release has automated, transport-faked verification, **not live Mercado Pago or hardware certification**.
 
 ## Setup
 
-1. Activate WooCommerce, WooCommerce POS Pro 2.0+, and this extension. Without compatible Pro, the extension shows a notice and registers no gateway or provider.
+1. Activate WooCommerce, WooCommerce POS Pro 2.0.9+, and this extension. Without compatible Pro, the extension shows a notice and registers no gateway or provider.
 2. Open **WooCommerce → Settings → Payments → Mercado Pago Terminal**. Enter the access token and select the matching test/live label. The token itself determines the Mercado Pago environment; changing the label does not change credentials. Finish outstanding payments before replacing a token.
 3. In your Mercado Pago integration, subscribe to Order notifications using the URL shown beside **Webhook secret**:
    `https://your-store.example/wp-json/wcpos/v2/payments/webhook?provider=mercadopago`
@@ -37,7 +37,7 @@ A one-time upgrade adopts non-final legacy attempts into Pro's ledger without cr
 
 ### Behavior changes / regressions
 
-- Pro 2.0 is mandatory; standalone 0.x operation is removed.
+- Pro 2.0.9 or newer is mandatory; standalone 0.x operation is removed.
 - Unsigned notifications are no longer processed. Replace the old AJAX webhook URL with the Pro REST URL above.
 - Extension reader controls, browser logs, log-level settings, payment AJAX endpoints, and support-bundle endpoint are removed. Use Pro and WooCommerce's equivalents.
 - The old `mptfwc_order_payload` customization filter is removed; `mptfwc_order_expiration_time` remains.
