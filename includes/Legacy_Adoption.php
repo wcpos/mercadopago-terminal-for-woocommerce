@@ -24,8 +24,10 @@ class Legacy_Adoption {
 					// A storage read under the lock, past the copy the page query cached: another request may have
 					// paid the order, moved the attempt on, or adopted it since. Pro's adoption reads its rows from
 					// this copy, so an attempt adopted meanwhile is found, not adopted twice.
+					// Only a paid order is skipped: an unpaid one whose status takes no payment still has a live
+					// terminal attempt, and Pro's row is what tracks its outcome.
 					$fresh = Ledger::instance()->fresh( $order->get_id() );
-					if ( $ref !== (string) $fresh->get_meta( self::META_CURRENT_MP_ORDER_ID ) || ! in_array( $fresh->get_meta( self::META_CURRENT_STATUS ), self::LIVE_STATUSES, true ) || $fresh->is_paid() || ! $fresh->needs_payment() ) { return true; }
+					if ( $ref !== (string) $fresh->get_meta( self::META_CURRENT_MP_ORDER_ID ) || ! in_array( $fresh->get_meta( self::META_CURRENT_STATUS ), self::LIVE_STATUSES, true ) || $fresh->is_paid() ) { return true; }
 					if ( wcpos_pro_payment_id_for_action( 'mercadopago', $ref ) ) { return true; }
 					return wcpos_pro_adopt_legacy_attempt( $fresh, Settings::GATEWAY_ID, $ref, (string) $fresh->get_total(), $fresh->get_currency() );
 				} catch ( Ledger_Persistence_Exception $e ) {
