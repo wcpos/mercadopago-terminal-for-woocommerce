@@ -1,6 +1,7 @@
 <?php
 namespace WCPOS\WooCommercePOS\MercadoPagoTerminal;
 
+use WCPOS\WooCommercePOS\Payments\Contract\Ledger_Persistence_Exception;
 use WCPOS\WooCommercePOS\Payments\Contract\Order_Lock;
 
 class Legacy_Adoption {
@@ -18,7 +19,13 @@ class Legacy_Adoption {
 			$result = Order_Lock::instance()->with_lock( $order->get_id(), static function () use ( $order, $ref ) {
 				if ( wcpos_pro_payment_id_for_action( 'mercadopago', $ref ) ) { return true; }
 				$order = wc_get_order( $order->get_id() );
-				return wcpos_pro_adopt_legacy_attempt( $order, Settings::GATEWAY_ID, $ref, (string) $order->get_total(), $order->get_currency() );
+				try {
+					return wcpos_pro_adopt_legacy_attempt( $order, Settings::GATEWAY_ID, $ref, (string) $order->get_total(), $order->get_currency() );
+				} catch ( Ledger_Persistence_Exception $e ) {
+					// Free's ledger write did not land (an unreadable stored ledger, a failed read or save). Thrown
+					// out of init it would fail every request on this page; logged below, it is final for the order.
+					return new \WP_Error( 'mptfwc_adoption_failed', $e->getMessage() );
+				}
 			} );
 			if ( is_wp_error( $result ) ) {
 				wc_get_logger()->error( 'Legacy Mercado Pago adoption failed for order ' . $order->get_id() . ': ' . $result->get_error_code(), array( 'source' => 'mercadopago-terminal' ) );
