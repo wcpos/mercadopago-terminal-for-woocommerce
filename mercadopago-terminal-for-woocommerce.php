@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Mercado Pago Terminal for WooCommerce
- * Description: Adds Mercado Pago Point Smart terminal support to WooCommerce for in-person payments. Requires WooCommerce POS Pro 2.0.
+ * Description: Adds Mercado Pago Point Smart terminal support to WooCommerce for in-person payments. Requires WooCommerce POS Pro 2.0.9 or newer.
  * Version:     1.0.0
  * Author:      kilbot
  * Author URI:  https://kilbot.com/
@@ -19,6 +19,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// First Pro release the extension runs on: the shared payments base (2.0.0) and Free's public
+// Ledger::fresh() (Pro 2.0.9, bundling Free 2.0.9), which the legacy adoption reads under the order lock.
+const REQUIRED_PRO_VERSION = '2.0.9';
 define( 'MPTFWC_VERSION', '1.0.0' );
 define( 'MPTFWC_PLUGIN_FILE', __FILE__ );
 define( 'MPTFWC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
@@ -45,9 +48,10 @@ spl_autoload_register(
 );
 
 function init(): void {
-	if ( ! function_exists( 'wcpos_pro_requires' ) || ! wcpos_pro_requires( '2.0.0', __FILE__ ) ) {
+	if ( ! function_exists( 'wcpos_pro_requires' ) || ! wcpos_pro_requires( REQUIRED_PRO_VERSION, __FILE__ ) ) {
 		add_action( 'admin_notices', static function () {
-			echo '<div class="notice notice-error"><p>' . esc_html__( 'Mercado Pago Terminal requires WooCommerce POS Pro 2.0 or newer.', 'mercadopago-terminal-for-woocommerce' ) . '</p></div>';
+			/* translators: %s: the WooCommerce POS Pro version this extension requires. */
+			echo '<div class="notice notice-error"><p>' . esc_html( sprintf( __( 'Mercado Pago Terminal requires WooCommerce POS Pro %s or newer.', 'mercadopago-terminal-for-woocommerce' ), REQUIRED_PRO_VERSION ) ) . '</p></div>';
 		} );
 		return;
 	}
